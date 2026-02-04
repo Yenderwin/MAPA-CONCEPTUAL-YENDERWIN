@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gerencia de Calidad - Profundización Técnica</title>
+    <script src="jspdf.umd.min.js"></script>
+    <script src="html2canvas.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #0d0d0f;
+            --card-bg: #1a1a1e;
+            --text-main: #f8fafc;
+            --text-dim: #94a3b8;
+            --transition-speed: 1s;
+            --card-width: 360px;
+            --accent: #818cf8;
+        }
+
+        body, html {
+            margin: 0; padding: 0;
+            width: 100%; height: 100%;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            font-family: 'Inter', system-ui, sans-serif;
+            overflow: hidden;
+        }
+
+        .main-header {
+            position: fixed; top: 25px; left: 30px;
+            z-index: 1000; pointer-events: none;
+        }
+
+        .main-header h1 {
+            margin: 0; font-size: 1.2rem; letter-spacing: 1px;
+            text-transform: uppercase;
+            background: linear-gradient(90deg, #818cf8, #c084fc);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            font-weight: 800;
+        }
+
+        #viewport {
+            width: 100vw; height: 100vh;
+            display: flex; align-items: center; justify-content: center;
+            perspective: 2000px;
+            cursor: grab; overflow: hidden;
+        }
+
+        #map-container {
+            position: relative; width: 1px; height: 1px;
+            transform-style: preserve-3d;
+            transition: transform var(--transition-speed) cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        #viewport:active {
+            cursor: grabbing;
+        }
+
+        #bg-stars {
+            position: fixed; top: 0; left: 0;
+            width: 100%; height: 100%;
+            z-index: -1; pointer-events: none;
+        }
+
+        svg#svg-canvas {
+            position: absolute; top: 0; left: 0;
+            width: 100%; height: 100%;
+            pointer-events: none; overflow: visible; z-index: 0;
+        }
+
+        .node {
+            position: absolute; width: var(--card-width);
+            background: var(--card-bg); border: 1px solid #333;
+            padding: 22px; border-radius: 12px;
+            transform: translate(-50%, -50%);
+            opacity: 0.1; filter: blur(3px);
+            transition: all 0.7s ease; z-index: 10;
+            box-shadow: 0 15px 50px rgba(0,0,0,0.7);
+            box-sizing: border-box;
+            cursor: pointer;
+        }
+
+        /* Estilo especial para el nodo de entrada */
+        .node.root-title {
+            width: auto;
+            min-width: 250px;
+            text-align: center;
+            animation: boxPulse 3s infinite alternate;
+        }
+        .node.root-title h3 {
+            font-size: 4rem;
+            margin: 0;
+            background: linear-gradient(90deg, #fff, #818cf8, #c084fc, #fff);
+            background-size: 300% auto;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            animation: titleGradient 3s linear infinite;
+            filter: drop-shadow(0 0 10px rgba(129, 140, 248, 0.4));
+            white-space: nowrap;
+        }
+
+        @keyframes titleGradient { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+        @keyframes boxPulse { from { box-shadow: 0 0 20px rgba(129, 140, 248, 0.3); border-color: #333; } to { box-shadow: 0 0 50px rgba(129, 140, 248, 0.6); border-color: #818cf8; } }
+
+        .node.active {
+            opacity: 1; filter: blur(0);
+            border-color: rgba(255,255,255,0.4);
+            box-shadow: 0 0 60px rgba(129, 140, 248, 0.2);
+            z-index: 100;
+        }
+
+        /* Modo Impresión para PDF */
+        .print-mode .node {
+            opacity: 1 !important;
+            filter: blur(0) !important;
+            box-shadow: none !important;
+            border: 1px solid #555 !important;
+        }
+
+        .print-mode path {
+            opacity: 1 !important;
+            stroke-width: 3px !important;
+        }
+
+        /* Ocultar interfaz en el PDF */
+        .print-mode .controls, .print-mode .main-header, .print-mode #bg-stars {
+            display: none !important;
+        }
+
+        .node h3 { margin: 0 0 10px 0; font-size: 1.15rem; font-weight: 800; color: #fff; line-height: 1.2; }
+        .node p { margin: 0; font-size: 0.9rem; color: var(--text-dim); line-height: 1.6; text-align: justify; }
+
+        .link-text { font-size: 11px; font-weight: 700; fill: #fff; text-transform: lowercase; font-style: italic; pointer-events: none; }
+        .link-bg { fill: #1a1a1e; stroke: #444; rx: 12; ry: 12; opacity: 0.95; }
+
+        .controls {
+            position: fixed; bottom: 30px; left: 50%;
+            transform: translateX(-50%);
+            display: flex; align-items: center; gap: 15px;
+            background: rgba(20, 20, 25, 0.95);
+            padding: 12px 25px; border-radius: 50px;
+            border: 1px solid #444; backdrop-filter: blur(10px);
+            z-index: 1000;
+        }
+
+        button {
+            background: #fff; border: none; padding: 10px 20px;
+            border-radius: 20px; cursor: pointer; font-weight: bold;
+            color: #000; transition: 0.3s; font-size: 0.85rem;
+        }
+        button:hover { background: #818cf8; color: white; }
+        button.secondary { background: #333; color: #fff; border: 1px solid #555; }
+        .progress-info { font-family: monospace; color: #fff; font-size: 1rem; }
+
+        #selection-box {
+            position: fixed;
+            border: 2px dashed #818cf8;
+            background: rgba(129, 140, 248, 0.2);
+            z-index: 9999;
+            display: none;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="bg-stars"></canvas>
+    <header class="main-header">
+        <h1>Gerencia de Calidad y Normalización</h1>
+        <span style="color:var(--text-dim); display:block; font-size:0.7rem; letter-spacing:2px; margin-top:5px;">Análisis de Sistemas y Estándares</span>
+    </header>
+
+    <div id="viewport">
+        <div id="map-container">
+            <svg id="svg-canvas"></svg>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button id="prevBtn">Anterior</button>
+        <div class="progress-info" id="progress">1 / 21</div>
+        <button id="nextBtn">Siguiente</button>
+        <button id="pdfBtn" class="secondary" style="margin-left:10px;">Descargar PDF</button>
+    </div>
+    <div id="selection-box"></div>
+
+    <script>
+        const treeData = {
+            title: "La Calidad",
+            description: "", // Nodo de entrada solo título
+            isRoot: true,
+            color: "#ffffff",
+            children: [
+                {
+                    title: "Concepto de Calidad Total",
+                    link: "definida como",
+                    color: "#818cf8",
+                    description: "No es solo la ausencia de defectos, sino el grado en que un conjunto de características inherentes cumple con los requisitos establecidos por el cliente y las normativas legales (ISO 9000). Es una filosofía de gestión orientada a la satisfacción plena.",
+                    children: [
+                        {
+                            title: "Evolución Histórica", link: "fundamentada en", color: "#34d399", side: "left",
+                            description: "La calidad ha transitado desde una visión puramente correctiva hacia una visión preventiva y estratégica que involucra a toda la cadena de valor.",
+                            children: [
+                                { title: "Etapa Artesanal", link: "inicia con la", description: "Calidad como sinónimo de perfección individual. El artesano busca satisfacer a un cliente específico mediante un oficio manual donde el control es intrínseco." },
+                                { title: "Revolución Industrial", link: "pasa a la", description: "Nace la 'Inspección'. Se separan las funciones de fabricación y control. El enfoque es detectar productos defectuosos al final de la línea." },
+                                { title: "Gestión de Calidad Total", link: "evoluciona a la", description: "Bajo Deming y Juran, la calidad es una responsabilidad transversal. La prevención en el origen es más económica que la corrección final." }
+                            ]
+                        },
+                        {
+                            title: "Trilogía de Joseph Juran", link: "se operativiza mediante", color: "#fbbf24", side: "left",
+                            description: "Propone un modelo de gestión basado en tres pilares fundamentales que permiten administrar la calidad con la misma rigurosidad que las finanzas.",
+                            children: [
+                                { title: "Planificación", link: "requiere", description: "Identificar quiénes son los clientes y sus necesidades para desarrollar procesos con las características necesarias sin errores de diseño." },
+                                { title: "Control de Calidad", link: "aplica", description: "Evaluar el desempeño real durante la operación, comparando el resultado contra metas para actuar sobre desviaciones." },
+                                { title: "Mejora Continua", link: "busca la", description: "Uso del ciclo PHVA para elevar el desempeño a niveles sin precedentes, rompiendo el status quo para reducir desperdicios." }
+                            ]
+                        },
+                        {
+                            title: "Marco Organizativo (SGC)", link: "se formaliza mediante", color: "#fb923c", side: "left",
+                            description: "Estructura que permite a la dirección controlar los procesos para asegurar resultados consistentes y confiables ante el mercado.",
+                            children: [
+                                { title: "Normalización ISO", link: "basada en", description: "Adopción de estándares internacionales (ISO 9001) que unifican criterios globales y facilitan el comercio internacional." },
+                                { title: "Estructura del SGC", link: "a través de un", description: "Coordinación de recursos bajo una política de calidad definida, asegurando que cada tarea aporte valor y sea trazable." },
+                                { title: "Auditorías de Calidad", link: "verificada por", description: "Evaluaciones sistemáticas para verificar si las actividades cumplen con lo planificado e identificar oportunidades de mejora." }
+                            ]
+                        },
+                        {
+                            title: "Interdisciplinariedad", link: "posee una relación", color: "#38bdf8", side: "right",
+                            description: "La calidad potencia el desarrollo social y económico, garantizando que los servicios públicos y privados sean dignos y eficientes.",
+                            children: [
+                                { title: "Impacto en Educación", link: "aplicada a la", description: "Enfoque en la pertinencia del currículo y eficiencia del aprendizaje para formar egresados capaces de responder a la sociedad." },
+                                { title: "Impacto en Economía", link: "genera", description: "Reduce costos por fallos y desperdicios. Una nación con altos estándares atrae inversión y mejora su balanza comercial." },
+                                { title: "Impacto en Mantenimiento", link: "se vincula con", description: "Uso del Mantenimiento Productivo Total (TPM) para asegurar que los activos operen sin interrupciones." }
+                            ]
+                        },
+                        {
+                            title: "Calidad en Venezuela", link: "se regula en", color: "#facc15", side: "right",
+                            description: "Sistema que protege al consumidor y apoya la producción nacional a través de la normalización, metrología y certificación técnica.",
+                            children: [
+                                { title: "FONDONORMA", link: "por medio de", description: "Ente encargado de coordinar la normalización en el país, emitiendo certificados de gestión de clase mundial." },
+                                { title: "Sello Marca NORVEN", link: "mediante la", description: "Sello oficial de calidad del Estado. Garantiza que el producto superó pruebas de laboratorio y auditorías de proceso." },
+                                { title: "Normas COVENIN", link: "bajo las", description: "Directrices técnicas que establecen requisitos mínimos para garantizar la seguridad y salud de la población." }
+                            ]
+                        },
+                        {
+                            title: "Tendencias Mundiales", link: "se proyecta en", color: "#4ade80", side: "right",
+                            description: "Retos como la transformación digital y sostenibilidad obligan a redefinir la calidad bajo criterios de inteligencia artificial.",
+                            children: [
+                                { title: "Calidad 4.0", link: "hacia la", description: "Integración de Big Data e IoT. Permite toma de decisiones en tiempo real y mantenimiento predictivo." },
+                                { title: "Modelos de Excelencia", link: "empleando", description: "Marcos como EFQM o Malcolm Baldrige, que evalúan liderazgo, impacto social y resultados de negocio." },
+                                { title: "Enfoque Sostenible", link: "con énfasis en", description: "Procesos respetuosos con el medio ambiente (ISO 14001) para no comprometer recursos de futuras generaciones." }
+                            ]
+                        },
+                        {
+                            title: "Referencias Bibliográficas", link: "sustentada en", color: "#ec4899", side: "bottom",
+                            description: "Fuentes documentales, normativas y organismos que validan teórica y legalmente la gestión de la calidad.",
+                            children: [
+                                { 
+                                    title: "Libros y Autores (Clásicos)", link: "estudiando a", 
+                                    description: "<b>Juran (1989):</b> <i>Planificación para la calidad.</i> 'La calidad no ocurre por accidente'.<br><br><b>Deming (1989):</b> <i>La salida de la crisis.</i> Base de la Gestión de Calidad Total.<br><br><b>Ishikawa (1986):</b> <i>¿Qué es el control total de calidad?</i> La calidad empieza con la educación." 
+                                },
+                                { 
+                                    title: "Normativa Internacional (ISO)", link: "siguiendo", 
+                                    description: "<b>ISO 9000:2015:</b> Fundamentos. Calidad como grado de cumplimiento de requisitos.<br><br><b>ISO 9001:2015:</b> Requisitos del SGC.<br><br><b>ISO 14001:2015:</b> Gestión ambiental." 
+                                },
+                                { 
+                                    title: "Instituciones (Venezuela)", link: "regulada por", 
+                                    description: "<b>FONDONORMA:</b> (fondonorma.org.ve) Normalización desde 1973. Normas COVENIN.<br><br><b>SENCAMER:</b> (sencamer.gob.ve) Supervisa la Marca NORVEN y reglamentos técnicos." 
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        const container = document.getElementById('map-container');
+        const svgCanvas = document.getElementById('svg-canvas');
+        const nodesList = [];
+        let currentIndex = 0;
+        let viewState = { scale: 1, x: 0, y: 0 };
+
+        function init() {
+            initStars();
+            // 1. Crear Nodo Raíz (CALIDAD)
+            createNode(treeData.title, treeData.description, treeData.color, 0, -800, 0, true);
+
+            // 2. Crear Concepto Principal
+            const mainConcept = treeData.children[0];
+            createNode(mainConcept.title, mainConcept.description, mainConcept.color, 0, 0, 1);
+            drawLink(0, -800, 0, 0, mainConcept.color, mainConcept.link);
+
+            // 3. Crear el resto del árbol
+            const leftSide = mainConcept.children.filter(c => c.side === 'left');
+            const rightSide = mainConcept.children.filter(c => c.side === 'right');
+            const bottomSide = mainConcept.children.filter(c => c.side === 'bottom');
+
+            [leftSide, rightSide].forEach((sideGroup, gIdx) => {
+                const isLeft = gIdx === 0;
+                const sideMult = isLeft ? -1 : 1;
+                
+                sideGroup.forEach((cat, cIdx) => {
+                    const catX = 1200 * sideMult;
+                    const catY = (cIdx - 1) * 1400;
+                    
+                    createNode(cat.title, cat.description, cat.color, catX, catY, 2);
+                    drawLink(0, 0, catX, catY, cat.color, cat.link);
+
+                    cat.children.forEach((child, chIdx) => {
+                        const childX = catX + (750 * sideMult);
+                        const childY = catY + (chIdx - 1) * 450;
+                        
+                        createNode(child.title, child.description, cat.color, childX, childY, 3);
+                        drawLink(catX, catY, childX, childY, cat.color, child.link);
+                    });
+                });
+            });
+
+            // Lógica para nodos inferiores (Simetría vertical)
+            bottomSide.forEach((cat, cIdx) => {
+                const catX = 0;
+                const catY = 1200; // Ubicación vertical abajo para no chocar con los laterales
+                
+                createNode(cat.title, cat.description, cat.color, catX, catY, 2);
+                drawLink(0, 0, catX, catY, cat.color, cat.link);
+
+                const childSpacing = 500;
+                const startX = -((cat.children.length - 1) * childSpacing) / 2;
+
+                cat.children.forEach((child, chIdx) => {
+                    const childX = startX + (chIdx * childSpacing);
+                    const childY = catY + 500;
+                    createNode(child.title, child.description, cat.color, childX, childY, 3);
+                    drawLink(catX, catY, childX, childY, cat.color, child.link);
+                });
+            });
+
+            updatePresentation();
+        }
+
+        function createNode(title, desc, color, x, y, level, isRoot = false) {
+            const div = document.createElement('div');
+            div.className = 'node' + (isRoot ? ' root-title' : '');
+            div.style.left = `${x}px`;
+            div.style.top = `${y}px`;
+            if(!isRoot) div.style.borderTop = `6px solid ${color}`;
+            
+            div.innerHTML = `<h3>${title}</h3>${desc ? `<p>${desc}</p>` : ''}`;
+            
+            const index = nodesList.length;
+            div.onclick = (e) => {
+                if (hasMoved) return;
+                currentIndex = index;
+                updatePresentation();
+                playSound();
+            };
+
+            container.appendChild(div);
+            nodesList.push({ el: div, x, y, level });
+        }
+
+        function drawLink(x1, y1, x2, y2, color, text) {
+            const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+            const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            const midX = (x1 + x2) / 2;
+            const d = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+            path.setAttribute("d", d);
+            path.setAttribute("fill", "none");
+            path.setAttribute("stroke", color);
+            path.setAttribute("stroke-width", "2.5");
+            path.setAttribute("style", "opacity: 0.2");
+            g.appendChild(path);
+
+            if (text) {
+                const labelGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+                const labelText = document.createElementNS("http://www.w3.org/2000/svg", "text");
+                const labelBg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+                
+                labelText.textContent = text;
+                labelText.setAttribute("class", "link-text");
+                labelText.setAttribute("text-anchor", "middle");
+                labelText.setAttribute("dominant-baseline", "central");
+                
+                const lx = midX;
+                const ly = (y1 + y2) / 2;
+                
+                labelGroup.appendChild(labelBg);
+                labelGroup.appendChild(labelText);
+                g.appendChild(labelGroup);
+                svgCanvas.appendChild(g);
+
+                const bbox = labelText.getBBox();
+                labelBg.setAttribute("class", "link-bg");
+                labelBg.setAttribute("x", lx - (bbox.width / 2) - 10);
+                labelBg.setAttribute("y", ly - 12);
+                labelBg.setAttribute("width", bbox.width + 20);
+                labelBg.setAttribute("height", 24);
+                
+                labelText.setAttribute("x", lx);
+                labelText.setAttribute("y", ly);
+            } else {
+                svgCanvas.appendChild(g);
+            }
+        }
+
+        function updatePresentation() {
+            const current = nodesList[currentIndex];
+            nodesList.forEach((n, i) => n.el.classList.toggle('active', i === currentIndex));
+            
+            viewState.scale = current.level === 0 ? 0.8 : (current.level === 1 ? 0.9 : 1.1);
+            viewState.x = -current.x;
+            viewState.y = -current.y;
+
+            container.style.transition = "transform var(--transition-speed) cubic-bezier(0.4, 0, 0.2, 1)";
+            applyTransform();
+            
+            document.getElementById('progress').innerText = `${currentIndex + 1} / ${nodesList.length}`;
+        }
+
+        let audioCtx;
+        function playSound() {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(300, audioCtx.currentTime + 0.1);
+            gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
+            
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        function applyTransform() {
+            container.style.transform = `scale(${viewState.scale}) translate(${viewState.x}px, ${viewState.y}px)`;
+        }
+
+        // Eventos de Mouse para Pan y Zoom
+        const viewport = document.getElementById('viewport');
+        let isDragging = false;
+        let hasMoved = false;
+        let selectionMode = false;
+        let lastMouseX = 0, lastMouseY = 0;
+
+        viewport.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            hasMoved = false;
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+            container.style.transition = 'none'; // Desactivar transición para movimiento fluido
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+            e.preventDefault();
+            const dx = e.clientX - lastMouseX;
+            const dy = e.clientY - lastMouseY;
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+            if (Math.abs(dx) > 2 || Math.abs(dy) > 2) hasMoved = true;
+            
+            // Ajustar movimiento basado en la escala actual
+            viewState.x += dx / viewState.scale;
+            viewState.y += dy / viewState.scale;
+            applyTransform();
+        });
+
+        window.addEventListener('mouseup', () => { isDragging = false; });
+
+        viewport.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            container.style.transition = 'none';
+            const direction = e.deltaY > 0 ? 0.9 : 1.1;
+            viewState.scale = Math.max(0.1, Math.min(viewState.scale * direction, 5));
+            applyTransform();
+        }, { passive: false });
+
+        function nextStep() { if (currentIndex < nodesList.length - 1) { currentIndex++; updatePresentation(); playSound(); } }
+        function prevStep() { if (currentIndex > 0) { currentIndex--; updatePresentation(); playSound(); } }
+
+        document.getElementById('nextBtn').onclick = nextStep;
+        document.getElementById('prevBtn').onclick = prevStep;
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === "ArrowRight") nextStep();
+            if (e.key === "ArrowLeft") prevStep();
+        });
+
+        // Lógica de Selección de Área
+        const selectionBox = document.getElementById('selection-box');
+        let startSelX, startSelY;
+
+        document.getElementById('pdfBtn').onclick = () => {
+            const btn = document.getElementById('pdfBtn');
+            if (selectionMode) return;
+            
+            selectionMode = true;
+            btn.innerText = "Seleccione área en pantalla...";
+            document.body.style.cursor = 'crosshair';
+            viewport.style.pointerEvents = 'none'; // Desactivar interacción con el mapa
+        };
+
+        window.addEventListener('mousedown', (e) => {
+            if (!selectionMode) return;
+            startSelX = e.clientX;
+            startSelY = e.clientY;
+            selectionBox.style.display = 'block';
+            selectionBox.style.left = startSelX + 'px';
+            selectionBox.style.top = startSelY + 'px';
+            selectionBox.style.width = '0px';
+            selectionBox.style.height = '0px';
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (!selectionMode || selectionBox.style.display === 'none') return;
+            const currentX = e.clientX;
+            const currentY = e.clientY;
+            
+            const width = Math.abs(currentX - startSelX);
+            const height = Math.abs(currentY - startSelY);
+            const left = Math.min(currentX, startSelX);
+            const top = Math.min(currentY, startSelY);
+
+            selectionBox.style.width = width + 'px';
+            selectionBox.style.height = height + 'px';
+            selectionBox.style.left = left + 'px';
+            selectionBox.style.top = top + 'px';
+        });
+
+        window.addEventListener('mouseup', async (e) => {
+            if (!selectionMode || selectionBox.style.display === 'none') return;
+            
+            const rect = selectionBox.getBoundingClientRect();
+            selectionBox.style.display = 'none';
+            selectionMode = false;
+            document.body.style.cursor = 'default';
+            viewport.style.pointerEvents = 'auto';
+            
+            const btn = document.getElementById('pdfBtn');
+            
+            if (rect.width < 50 || rect.height < 50) {
+                alert("Selección muy pequeña. Intente de nuevo.");
+                btn.innerText = "Descargar PDF";
+                return;
+            }
+
+            btn.innerText = "Generando...";
+            document.body.classList.add('print-mode');
+            
+            // Guardar estilo original para desactivar 3D temporalmente
+            const originalTransformStyle = container.style.transformStyle;
+            container.style.transformStyle = 'flat';
+
+            // SOLUCIÓN DEFINITIVA PARA LÍNEAS: Convertir SVG a Imagen
+            // 1. Clonar SVG para no afectar el original
+            const svgClone = svgCanvas.cloneNode(true);
+            
+            // 2. Configurar dimensiones masivas en el clon para cubrir todo el mapa
+            svgClone.setAttribute('width', '10000');
+            svgClone.setAttribute('height', '10000');
+            svgClone.setAttribute('viewBox', '-5000 -5000 10000 10000');
+            
+            // 3. Forzar estilos visibles e inyectar CSS inline en el clon
+            // Líneas
+            svgClone.querySelectorAll('path').forEach(p => {
+                p.style.strokeWidth = '5px'; // Más grueso para asegurar visibilidad
+                p.style.opacity = '1';
+                p.style.fill = 'none';
+                const stroke = p.getAttribute('stroke');
+                if(stroke) p.style.stroke = stroke;
+            });
+
+            // Fondos de texto (Rectángulos que se veían negros)
+            svgClone.querySelectorAll('.link-bg').forEach(rect => {
+                rect.style.fill = '#1a1a1e';
+                rect.style.stroke = '#444';
+                rect.style.strokeWidth = '2px';
+                rect.setAttribute('rx', '12');
+                rect.setAttribute('ry', '12');
+            });
+
+            // Textos de los conectores
+            svgClone.querySelectorAll('.link-text').forEach(text => {
+                text.style.fill = '#ffffff';
+                text.style.fontSize = '24px'; // Aumentar tamaño para el PDF
+                text.style.fontWeight = 'bold';
+                text.style.fontFamily = 'Arial, sans-serif';
+            });
+
+            // 4. Serializar a imagen Base64/Blob
+            const xml = new XMLSerializer().serializeToString(svgClone);
+            const svgBlob = new Blob([xml], {type: 'image/svg+xml;charset=utf-8'});
+            const url = URL.createObjectURL(svgBlob);
+            
+            // 5. Crear elemento de imagen temporal
+            const img = new Image();
+            img.src = url;
+            img.style.position = 'absolute';
+            img.style.left = '-5000px';
+            img.style.top = '-5000px';
+            img.style.width = '10000px';
+            img.style.height = '10000px';
+            img.style.zIndex = '0';
+            img.style.pointerEvents = 'none';
+            
+            container.appendChild(img);
+            const originalSvgDisplay = svgCanvas.style.display;
+            svgCanvas.style.display = 'none'; // Ocultar SVG original
+            
+            // Esperar un momento para que el navegador aplique los estilos
+            await new Promise(resolve => {
+                img.onload = () => setTimeout(resolve, 200);
+                // Fallback por si onload falla rápido
+                setTimeout(resolve, 500);
+            });
+
+            try {
+                // Capturar solo el área seleccionada de la pantalla
+                const canvas = await html2canvas(document.body, { 
+                    backgroundColor: '#0d0d0f', 
+                    scale: 6, // Ultra calidad para compensar zoom
+                    logging: false,
+                    x: rect.left,
+                    y: rect.top,
+                    width: rect.width,
+                    height: rect.height,
+                    useCORS: true
+                });
+                
+                const imgData = canvas.toDataURL('image/png');
+                const { jsPDF } = window.jspdf;
+                
+                // Crear PDF con el tamaño de la selección
+                const orientation = rect.width > rect.height ? 'l' : 'p';
+                const pdf = new jsPDF(orientation, 'mm', [rect.width * 0.264, rect.height * 0.264]);
+                
+                pdf.addImage(imgData, 'PNG', 0, 0, rect.width * 0.264, rect.height * 0.264);
+                pdf.save('mapa-calidad.pdf');
+            } catch (err) {
+                console.error(err);
+                alert("Error al generar PDF");
+            } finally {
+                document.body.classList.remove('print-mode');
+                container.style.transformStyle = originalTransformStyle;
+                
+                // Limpiar imagen temporal y restaurar SVG
+                if(img.parentNode) img.parentNode.removeChild(img);
+                URL.revokeObjectURL(url);
+                svgCanvas.style.display = originalSvgDisplay;
+
+                btn.innerText = "Descargar PDF";
+            }
+        });
+
+        function initStars() {
+            const canvas = document.getElementById('bg-stars');
+            const ctx = canvas.getContext('2d');
+            let width, height, stars = [];
+
+            function resize() {
+                width = window.innerWidth;
+                height = window.innerHeight;
+                canvas.width = width;
+                canvas.height = height;
+                stars = Array(100).fill().map(() => ({
+                    x: Math.random() * width, y: Math.random() * height,
+                    r: Math.random() * 1.5, s: Math.random() * 0.5 + 0.2
+                }));
+            }
+            
+            function animate() {
+                ctx.clearRect(0, 0, width, height);
+                ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+                stars.forEach(e => {
+                    ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, Math.PI*2); ctx.fill();
+                    e.y -= e.s; if(e.y < 0) e.y = height;
+                });
+                requestAnimationFrame(animate);
+            }
+            window.addEventListener('resize', resize); resize(); animate();
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
